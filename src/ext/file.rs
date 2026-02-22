@@ -119,12 +119,14 @@ impl SyncRootInfo {
 
     /// The name of the sync provider.
     pub fn provider_name(&self) -> &U16CStr {
-        U16CStr::from_slice_truncate(unsafe { &*self.info }.ProviderName.as_slice()).unwrap()
+        U16CStr::from_slice_truncate(unsafe { &*self.info }.ProviderName.as_slice())
+            .expect("provider name slice must be valid UTF-16")
     }
 
     /// The version of the sync provider.
     pub fn version(&self) -> &U16CStr {
-        U16CStr::from_slice_truncate(unsafe { &*self.info }.ProviderVersion.as_slice()).unwrap()
+        U16CStr::from_slice_truncate(unsafe { &*self.info }.ProviderVersion.as_slice())
+            .expect("provider version slice must be valid UTF-16")
     }
 
     /// The register blob associated with the sync root.

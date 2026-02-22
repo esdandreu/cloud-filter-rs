@@ -39,7 +39,9 @@ impl SyncFilter for MemFilter {
             Err(CloudErrorKind::InvalidRequest)?;
         }
 
-        ticket.write_at(content.as_bytes(), 0).unwrap();
+        ticket
+            .write_at(content.as_bytes(), 0)
+            .expect("write_at in sync_filter test");
 
         Ok(())
     }
@@ -51,7 +53,9 @@ impl SyncFilter for MemFilter {
         _info: info::FetchPlaceholders,
     ) -> CResult<()> {
         let path = request.path();
-        let relative_path = path.strip_prefix(ROOT_PATH).unwrap();
+        let relative_path = path
+            .strip_prefix(ROOT_PATH)
+            .expect("path under ROOT_PATH in sync_filter test");
         println!("fetch_placeholders: path: {path:?}, relative path: {relative_path:?}");
 
         let now = FileTime::now();
@@ -85,7 +89,9 @@ impl SyncFilter for MemFilter {
             _ => Err(CloudErrorKind::InvalidRequest)?,
         };
 
-        ticket.pass_with_placeholder(&mut placeholders).unwrap();
+        ticket
+            .pass_with_placeholder(&mut placeholders)
+            .expect("pass_with_placeholder in sync_filter test");
         Ok(())
     }
 }

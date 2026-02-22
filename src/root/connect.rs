@@ -56,7 +56,11 @@ impl<T> Connection<T> {
 
 impl<T> Drop for Connection<T> {
     fn drop(&mut self) {
-        unsafe { CfDisconnectSyncRoot(CF_CONNECTION_KEY(self.connection_key)) }.unwrap();
+        if let Err(e) =
+            unsafe { CfDisconnectSyncRoot(CF_CONNECTION_KEY(self.connection_key)) }
+        {
+            log::error!("failed to disconnect sync root: {:?}", e);
+        }
 
         _ = self.cancel_token.send(());
         while !self.join_handle.is_finished() {

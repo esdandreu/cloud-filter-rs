@@ -17,6 +17,7 @@ default-target = "x86_64-pc-windows-msvc"
 
 [dependencies]
 flagset = "0.4.5"
+log = "0.4"
 widestring = "1.0.2"
 nt-time = "0.8.0"
 memoffset = "0.9.1"

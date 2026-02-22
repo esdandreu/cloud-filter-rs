@@ -43,7 +43,10 @@ impl FetchData {
 
     /// The last time the file was dehydrated.
     pub fn last_dehydration_time(&self) -> FileTime {
-        self.0.LastDehydrationTime.try_into().unwrap()
+        self.0
+            .LastDehydrationTime
+            .try_into()
+            .expect("timestamp conversion to Windows filetime")
     }
 
     /// The reason the file was last dehydrated.

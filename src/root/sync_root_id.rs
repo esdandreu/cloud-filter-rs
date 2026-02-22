@@ -132,10 +132,10 @@ impl SyncRootId {
             &StorageFolder::GetFolderFromPathAsync(
                 &U16String::from_os_str(path.as_ref()).to_hstring(),
             )
-            .unwrap()
+            .expect("GetFolderFromPathAsync failed")
             .get()?,
         )
-        .map(|info| SyncRootId(info.Id().unwrap()))
+        .map(|info| SyncRootId(info.Id().expect("SyncRootInfo Id failed")))
     }
 
     /// Whether or not the [SyncRootId] has already been registered.
@@ -172,7 +172,9 @@ impl SyncRootId {
         check_field!(info, version);
         check_field!(info, path);
 
-        info.0.SetId(&self.0).unwrap();
+        info.0
+            .SetId(&self.0)
+            .expect("StorageProviderSyncRootInfo SetId failed");
         StorageProviderSyncRootManager::Register(&info.0)
     }
 

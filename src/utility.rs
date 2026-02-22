@@ -18,7 +18,7 @@ where
     ///
     /// Panics if [HeapAlloc](https://docs.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapalloc) fails.
     fn to_hstring(&self) -> HSTRING {
-        HSTRING::from_wide(self.as_ref()).unwrap()
+        HSTRING::from_wide(self.as_ref()).expect("wide string must be valid UTF-16 for HSTRING")
     }
 }
 

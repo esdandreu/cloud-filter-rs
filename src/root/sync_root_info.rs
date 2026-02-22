@@ -31,12 +31,12 @@ pub struct SyncRootInfo(pub(crate) StorageProviderSyncRootInfo);
 impl SyncRootInfo {
     /// Enables or disables the ability for files to be made available offline.
     pub fn allow_pinning(&self) -> bool {
-        self.0.AllowPinning().unwrap()
+        self.0.AllowPinning().expect("StorageProviderSyncRootInfo API failed")
     }
 
     /// Sets the ability for files to be made available offline.
     pub fn set_allow_pinning(&mut self, allow_pinning: bool) {
-        self.0.SetAllowPinning(allow_pinning).unwrap()
+        self.0.SetAllowPinning(allow_pinning).expect("StorageProviderSyncRootInfo API failed")
     }
 
     /// Sets the ability for files to be made available offline.
@@ -47,7 +47,7 @@ impl SyncRootInfo {
 
     /// Hard links are allowed on a placeholder within the same sync root.
     pub fn allow_hardlinks(&self) -> bool {
-        self.0.HardlinkPolicy().unwrap() == StorageProviderHardlinkPolicy::Allowed
+        self.0.HardlinkPolicy().expect("StorageProviderSyncRootInfo API failed") == StorageProviderHardlinkPolicy::Allowed
     }
 
     /// Sets the hard link are allowed on a placeholder within the same sync root.
@@ -58,7 +58,7 @@ impl SyncRootInfo {
             } else {
                 StorageProviderHardlinkPolicy::None
             })
-            .unwrap()
+            .expect("StorageProviderSyncRootInfo API failed")
     }
 
     /// Sets the hard link are allowed on a placeholder within the same sync root.
@@ -69,14 +69,14 @@ impl SyncRootInfo {
 
     /// An optional display name that maps to the existing sync root registration.
     pub fn display_name(&self) -> OsString {
-        self.0.DisplayNameResource().unwrap().to_os_string()
+        self.0.DisplayNameResource().expect("StorageProviderSyncRootInfo API failed").to_os_string()
     }
 
     /// Sets the display name that maps to the existing sync root registration.
     pub fn set_display_name(&mut self, display_name: impl AsRef<OsStr>) {
         self.0
             .SetDisplayNameResource(&U16String::from_os_str(&display_name).to_hstring())
-            .unwrap()
+            .expect("StorageProviderSyncRootInfo API failed")
     }
 
     /// Sets the display name that maps to the existing sync root registration.
@@ -89,7 +89,7 @@ impl SyncRootInfo {
     pub fn recycle_bin_uri(&self) -> Option<OsString> {
         self.0
             .RecycleBinUri()
-            .map(|uri| uri.ToString().unwrap().to_os_string())
+            .map(|uri| uri.ToString().expect("StorageProviderSyncRootInfo API failed").to_os_string())
             .ok()
     }
 
@@ -101,7 +101,7 @@ impl SyncRootInfo {
             .SetRecycleBinUri(&Uri::CreateUri(
                 &U16String::from_os_str(&recycle_bin_uri).to_hstring(),
             )?)
-            .unwrap();
+            .expect("StorageProviderSyncRootInfo API failed");
 
         Ok(())
     }
@@ -116,14 +116,14 @@ impl SyncRootInfo {
 
     /// Shows sibling sync roots listed under the main sync root in the File Explorer.
     pub fn show_siblings_as_group(&self) -> bool {
-        self.0.ShowSiblingsAsGroup().unwrap()
+        self.0.ShowSiblingsAsGroup().expect("StorageProviderSyncRootInfo API failed")
     }
 
     /// Shows sibling sync roots listed under the main sync root in the File Explorer or not.
     pub fn set_show_siblings_as_group(&mut self, show_siblings_as_group: bool) {
         self.0
             .SetShowSiblingsAsGroup(show_siblings_as_group)
-            .unwrap()
+            .expect("StorageProviderSyncRootInfo API failed")
     }
 
     /// Shows sibling sync roots listed under the main sync root in the File Explorer or not.
@@ -136,7 +136,7 @@ impl SyncRootInfo {
     pub fn path(&self) -> PathBuf {
         self.0
             .Path()
-            .map(|path| path.Path().unwrap().to_os_string().into())
+            .map(|path| path.Path().expect("StorageProviderSyncRootInfo API failed").to_os_string().into())
             .unwrap_or_default()
     }
 
@@ -149,10 +149,10 @@ impl SyncRootInfo {
                 &StorageFolder::GetFolderFromPathAsync(
                     &U16String::from_os_str(path.as_ref()).to_hstring(),
                 )
-                .unwrap()
+                .expect("StorageProviderSyncRootInfo API failed")
                 .get()?,
             )
-            .unwrap();
+            .expect("StorageProviderSyncRootInfo API failed");
         Ok(())
     }
 
@@ -166,12 +166,12 @@ impl SyncRootInfo {
 
     /// The population policy of the sync root registration.
     pub fn population_type(&self) -> PopulationType {
-        self.0.PopulationPolicy().unwrap().into()
+        self.0.PopulationPolicy().expect("StorageProviderSyncRootInfo API failed").into()
     }
 
     /// Sets the population policy of the sync root registration.
     pub fn set_population_type(&mut self, population_type: PopulationType) {
-        self.0.SetPopulationPolicy(population_type.into()).unwrap();
+        self.0.SetPopulationPolicy(population_type.into()).expect("StorageProviderSyncRootInfo API failed");
     }
 
     /// Sets the population policy of the sync root registration.
@@ -182,14 +182,14 @@ impl SyncRootInfo {
 
     /// The version number of the sync root provider.
     pub fn version(&self) -> OsString {
-        OsString::from_wide(self.0.Version().unwrap().as_wide())
+        OsString::from_wide(self.0.Version().expect("StorageProviderSyncRootInfo API failed").as_wide())
     }
 
     /// Sets the version number of the sync root provider.
     pub fn set_version(&mut self, version: impl AsRef<OsStr>) {
         self.0
             .SetVersion(&U16String::from_os_str(&version).to_hstring())
-            .unwrap()
+            .expect("StorageProviderSyncRootInfo API failed")
     }
 
     /// Sets the version number of the sync root provider.
@@ -200,12 +200,12 @@ impl SyncRootInfo {
 
     /// The protection mode of the sync root registration.
     pub fn protection_mode(&self) -> ProtectionMode {
-        self.0.ProtectionMode().unwrap().into()
+        self.0.ProtectionMode().expect("StorageProviderSyncRootInfo API failed").into()
     }
 
     /// Sets the protection mode of the sync root registration.
     pub fn set_protection_mode(&mut self, protection_mode: ProtectionMode) {
-        self.0.SetProtectionMode(protection_mode.into()).unwrap();
+        self.0.SetProtectionMode(protection_mode.into()).expect("StorageProviderSyncRootInfo API failed");
     }
 
     /// Sets the protection mode of the sync root registration.
@@ -216,7 +216,7 @@ impl SyncRootInfo {
 
     /// The supported attributes of the sync root registration.
     pub fn supported_attribute(&self) -> FlagSet<SupportedAttribute> {
-        FlagSet::new(self.0.InSyncPolicy().unwrap().0).expect("flags should be valid")
+        FlagSet::new(self.0.InSyncPolicy().expect("StorageProviderSyncRootInfo API failed").0).expect("flags should be valid")
     }
 
     /// Sets the supported attributes of the sync root registration.
@@ -228,7 +228,7 @@ impl SyncRootInfo {
             .SetInSyncPolicy(StorageProviderInSyncPolicy(
                 supported_attribute.into().bits(),
             ))
-            .unwrap();
+            .expect("StorageProviderSyncRootInfo API failed");
     }
 
     /// Sets the supported attributes of the sync root registration.
@@ -242,12 +242,12 @@ impl SyncRootInfo {
 
     /// The hydration policy of the sync root registration.
     pub fn hydration_type(&self) -> HydrationType {
-        self.0.HydrationPolicy().unwrap().into()
+        self.0.HydrationPolicy().expect("StorageProviderSyncRootInfo API failed").into()
     }
 
     /// Sets the hydration policy of the sync root registration.
     pub fn set_hydration_type(&mut self, hydration_type: HydrationType) {
-        self.0.SetHydrationPolicy(hydration_type.into()).unwrap();
+        self.0.SetHydrationPolicy(hydration_type.into()).expect("StorageProviderSyncRootInfo API failed");
     }
 
     /// Sets the hydration policy of the sync root registration.
@@ -258,7 +258,7 @@ impl SyncRootInfo {
 
     /// The hydration policy of the sync root registration.
     pub fn hydration_policy(&self) -> FlagSet<HydrationPolicy> {
-        FlagSet::new(self.0.HydrationPolicyModifier().unwrap().0).expect("flags should be valid")
+        FlagSet::new(self.0.HydrationPolicyModifier().expect("StorageProviderSyncRootInfo API failed").0).expect("flags should be valid")
     }
 
     /// Sets the hydration policy of the sync root registration.
@@ -267,7 +267,7 @@ impl SyncRootInfo {
             .SetHydrationPolicyModifier(StorageProviderHydrationPolicyModifier(
                 hydration_policy.into().bits(),
             ))
-            .unwrap();
+            .expect("StorageProviderSyncRootInfo API failed");
     }
 
     /// Sets the hydration policy of the sync root registration.
@@ -281,7 +281,7 @@ impl SyncRootInfo {
 
     /// The icon of the sync root registration.
     pub fn icon(&self) -> OsString {
-        self.0.IconResource().unwrap().to_os_string()
+        self.0.IconResource().expect("StorageProviderSyncRootInfo API failed").to_os_string()
     }
 
     /// Sets the icon of the sync root registration.
@@ -290,7 +290,7 @@ impl SyncRootInfo {
     pub fn set_icon(&mut self, icon: impl AsRef<OsStr>) {
         self.0
             .SetIconResource(&U16String::from_os_str(&icon).to_hstring())
-            .unwrap();
+            .expect("StorageProviderSyncRootInfo API failed");
     }
 
     /// Sets the icon of the sync root registration.
@@ -303,7 +303,7 @@ impl SyncRootInfo {
 
     /// The identifier of the sync root registration.
     pub fn id(&self) -> SyncRootId {
-        SyncRootId(self.0.Id().unwrap())
+        SyncRootId(self.0.Id().expect("StorageProviderSyncRootInfo API failed"))
     }
 
     /// The blob of the sync root registration.
@@ -311,18 +311,18 @@ impl SyncRootInfo {
         let Ok(buffer) = self.0.Context() else {
             return Vec::new();
         };
-        let mut data = vec![0u8; buffer.Length().unwrap() as usize];
-        let reader = DataReader::FromBuffer(&buffer).unwrap();
-        reader.ReadBytes(data.as_mut_slice()).unwrap();
+        let mut data = vec![0u8; buffer.Length().expect("StorageProviderSyncRootInfo API failed") as usize];
+        let reader = DataReader::FromBuffer(&buffer).expect("StorageProviderSyncRootInfo API failed");
+        reader.ReadBytes(data.as_mut_slice()).expect("StorageProviderSyncRootInfo API failed");
 
         data
     }
 
     /// Sets the blob of the sync root registration.
     pub fn set_blob(&mut self, blob: &[u8]) {
-        let writer = DataWriter::new().unwrap();
-        writer.WriteBytes(blob).unwrap();
-        self.0.SetContext(&writer.DetachBuffer().unwrap()).unwrap();
+        let writer = DataWriter::new().expect("StorageProviderSyncRootInfo API failed");
+        writer.WriteBytes(blob).expect("StorageProviderSyncRootInfo API failed");
+        self.0.SetContext(&writer.DetachBuffer().expect("StorageProviderSyncRootInfo API failed")).expect("StorageProviderSyncRootInfo API failed");
     }
 
     /// Sets the blob of the sync root registration.
@@ -334,7 +334,7 @@ impl SyncRootInfo {
 
 impl Default for SyncRootInfo {
     fn default() -> Self {
-        Self(StorageProviderSyncRootInfo::new().unwrap())
+        Self(StorageProviderSyncRootInfo::new().expect("StorageProviderSyncRootInfo API failed"))
     }
 }
 

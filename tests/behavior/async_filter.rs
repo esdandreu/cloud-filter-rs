@@ -39,7 +39,9 @@ impl Filter for MemFilter {
             Err(CloudErrorKind::InvalidRequest)?;
         }
 
-        ticket.write_at(content.as_bytes(), 0).unwrap();
+        ticket
+            .write_at(content.as_bytes(), 0)
+            .expect("write_at in async_filter test");
 
         Ok(())
     }
@@ -85,7 +87,9 @@ impl Filter for MemFilter {
             _ => Err(CloudErrorKind::InvalidRequest)?,
         };
 
-        ticket.pass_with_placeholder(&mut placeholders).unwrap();
+        ticket
+            .pass_with_placeholder(&mut placeholders)
+            .expect("pass_with_placeholder in async_filter test");
         Ok(())
     }
 }

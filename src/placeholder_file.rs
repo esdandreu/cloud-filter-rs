@@ -21,7 +21,7 @@ impl PlaceholderFile {
         Self(CF_PLACEHOLDER_CREATE_INFO {
             RelativeFileName: PCWSTR(
                 U16CString::from_os_str(relative_path.as_ref())
-                    .unwrap()
+                    .expect("path must be valid for Windows wide string")
                     .into_raw(),
             ),
             Flags: CloudFilters::CF_PLACEHOLDER_CREATE_FLAG_NONE,
@@ -115,7 +115,11 @@ impl PlaceholderFile {
     pub fn create<P: AsRef<Path>>(self, parent: impl AsRef<Path>) -> core::Result<Usn> {
         unsafe {
             CfCreatePlaceholders(
-                PCWSTR(U16CString::from_os_str(parent.as_ref()).unwrap().as_ptr()),
+                PCWSTR(
+                    U16CString::from_os_str(parent.as_ref())
+                        .expect("path must be valid for Windows wide string")
+                        .as_ptr(),
+                ),
                 &mut [self.0],
                 CloudFilters::CF_CREATE_FLAG_NONE,
                 None,
@@ -152,7 +156,11 @@ impl BatchCreate for [PlaceholderFile] {
     fn create<P: AsRef<Path>>(&mut self, path: P) -> core::Result<()> {
         unsafe {
             CfCreatePlaceholders(
-                PCWSTR(U16CString::from_os_str(path.as_ref()).unwrap().as_ptr()),
+                PCWSTR(
+                    U16CString::from_os_str(path.as_ref())
+                        .expect("path must be valid for Windows wide string")
+                        .as_ptr(),
+                ),
                 slice::from_raw_parts_mut(self.as_mut_ptr() as *mut _, self.len()),
                 CloudFilters::CF_CREATE_FLAG_NONE,
                 None,

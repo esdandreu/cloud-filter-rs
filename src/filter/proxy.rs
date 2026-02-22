@@ -94,7 +94,9 @@ pub unsafe extern "system" fn fetch_data<T: SyncFilter + 'static>(
             return;
         };
 
-        command::Write::fail(connection_key, transfer_key, e).unwrap();
+        if let Err(fail_err) = command::Write::fail(connection_key, transfer_key, e) {
+            log::error!("failed to report fetch_data error to filter: {:?}", fail_err);
+        }
     }
 }
 
@@ -116,7 +118,9 @@ pub unsafe extern "system" fn validate_data<T: SyncFilter + 'static>(
             return;
         };
 
-        command::Validate::fail(connection_key, transfer_key, e).unwrap();
+        if let Err(fail_err) = command::Validate::fail(connection_key, transfer_key, e) {
+            log::error!("failed to report validate_data error to filter: {:?}", fail_err);
+        }
     }
 }
 
@@ -150,7 +154,9 @@ pub unsafe extern "system" fn fetch_placeholders<T: SyncFilter + 'static>(
             return;
         };
 
-        command::CreatePlaceholders::fail(connection_key, transfer_key, e).unwrap();
+        if let Err(fail_err) = command::CreatePlaceholders::fail(connection_key, transfer_key, e) {
+            log::error!("failed to report fetch_placeholders error to filter: {:?}", fail_err);
+        }
     }
 }
 
@@ -208,7 +214,9 @@ pub unsafe extern "system" fn notify_dehydrate<T: SyncFilter + 'static>(
             return;
         };
 
-        command::Dehydrate::fail(connection_key, transfer_key, e).unwrap();
+        if let Err(fail_err) = command::Dehydrate::fail(connection_key, transfer_key, e) {
+            log::error!("failed to report dehydrate error to filter: {:?}", fail_err);
+        }
     }
 }
 
@@ -239,7 +247,9 @@ pub unsafe extern "system" fn notify_delete<T: SyncFilter + 'static>(
             return;
         };
 
-        command::Delete::fail(connection_key, transfer_key, e).unwrap();
+        if let Err(fail_err) = command::Delete::fail(connection_key, transfer_key, e) {
+            log::error!("failed to report delete error to filter: {:?}", fail_err);
+        }
     }
 }
 
@@ -270,7 +280,9 @@ pub unsafe extern "system" fn notify_rename<T: SyncFilter + 'static>(
             return;
         };
 
-        command::Rename::fail(connection_key, transfer_key, e).unwrap();
+        if let Err(fail_err) = command::Rename::fail(connection_key, transfer_key, e) {
+            log::error!("failed to report rename error to filter: {:?}", fail_err);
+        }
     }
 }
 

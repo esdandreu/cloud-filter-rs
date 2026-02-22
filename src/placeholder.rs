@@ -173,7 +173,8 @@ impl OpenOptions {
 
     /// Open the placeholder file/directory using `CfOpenFileWithOplock`.
     pub fn open(self, path: impl AsRef<Path>) -> core::Result<Placeholder> {
-        let u16_path = U16CString::from_os_str(path.as_ref()).unwrap();
+        let u16_path = U16CString::from_os_str(path.as_ref())
+            .expect("path must be valid for Windows wide string");
         let handle = unsafe { CfOpenFileWithOplock(PCWSTR(u16_path.as_ptr()), self.flags) }?;
         Ok(Placeholder {
             handle: unsafe { OwnedPlaceholderHandle::from_cfapi(handle) },
@@ -869,13 +870,21 @@ impl Placeholder {
             CfHydratePlaceholder(
                 self.handle.handle,
                 match range.start_bound() {
-                    Bound::Included(x) => (*x).try_into().unwrap(),
-                    Bound::Excluded(x) => (x + 1).try_into().unwrap(),
+                    Bound::Included(x) => (*x)
+                        .try_into()
+                        .expect("range start bound conversion to i64"),
+                    Bound::Excluded(x) => (x + 1)
+                        .try_into()
+                        .expect("range start bound conversion to i64"),
                     Bound::Unbounded => 0,
                 },
                 match range.end_bound() {
-                    Bound::Included(x) => (*x).try_into().unwrap(),
-                    Bound::Excluded(x) => (x - 1).try_into().unwrap(),
+                    Bound::Included(x) => (*x)
+                        .try_into()
+                        .expect("range end bound conversion to i64"),
+                    Bound::Excluded(x) => (x - 1)
+                        .try_into()
+                        .expect("range end bound conversion to i64"),
                     Bound::Unbounded => -1,
                 },
                 CloudFilters::CF_HYDRATE_FLAG_NONE,
