@@ -94,8 +94,13 @@ pub unsafe extern "system" fn fetch_data<T: SyncFilter + 'static>(
             return;
         };
 
-        if let Err(fail_err) = command::Write::fail(connection_key, transfer_key, e) {
-            log::error!("failed to report fetch_data error to filter: {:?}", fail_err);
+        if let Err(fail_err) =
+            command::Write::fail(connection_key, transfer_key, e)
+        {
+            log::error!(
+                "failed to report fetch_data error to filter: {:?}",
+                fail_err
+            );
         }
     }
 }
@@ -118,8 +123,13 @@ pub unsafe extern "system" fn validate_data<T: SyncFilter + 'static>(
             return;
         };
 
-        if let Err(fail_err) = command::Validate::fail(connection_key, transfer_key, e) {
-            log::error!("failed to report validate_data error to filter: {:?}", fail_err);
+        if let Err(fail_err) =
+            command::Validate::fail(connection_key, transfer_key, e)
+        {
+            log::error!(
+                "failed to report validate_data error to filter: {:?}",
+                fail_err
+            );
         }
     }
 }
@@ -144,7 +154,8 @@ pub unsafe extern "system" fn fetch_placeholders<T: SyncFilter + 'static>(
         let request = Request::new(*info);
         let connection_key = request.connection_key();
         let transfer_key = request.transfer_key();
-        let ticket = ticket::FetchPlaceholders::new(connection_key, transfer_key);
+        let ticket =
+            ticket::FetchPlaceholders::new(connection_key, transfer_key);
 
         let Err(e) = filter.fetch_placeholders(
             request,
@@ -154,13 +165,20 @@ pub unsafe extern "system" fn fetch_placeholders<T: SyncFilter + 'static>(
             return;
         };
 
-        if let Err(fail_err) = command::CreatePlaceholders::fail(connection_key, transfer_key, e) {
-            log::error!("failed to report fetch_placeholders error to filter: {:?}", fail_err);
+        if let Err(fail_err) =
+            command::CreatePlaceholders::fail(connection_key, transfer_key, e)
+        {
+            log::error!(
+                "failed to report fetch_placeholders error to filter: {:?}",
+                fail_err
+            );
         }
     }
 }
 
-pub unsafe extern "system" fn cancel_fetch_placeholders<T: SyncFilter + 'static>(
+pub unsafe extern "system" fn cancel_fetch_placeholders<
+    T: SyncFilter + 'static,
+>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -172,7 +190,9 @@ pub unsafe extern "system" fn cancel_fetch_placeholders<T: SyncFilter + 'static>
     }
 }
 
-pub unsafe extern "system" fn notify_file_open_completion<T: SyncFilter + 'static>(
+pub unsafe extern "system" fn notify_file_open_completion<
+    T: SyncFilter + 'static,
+>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -184,7 +204,9 @@ pub unsafe extern "system" fn notify_file_open_completion<T: SyncFilter + 'stati
     }
 }
 
-pub unsafe extern "system" fn notify_file_close_completion<T: SyncFilter + 'static>(
+pub unsafe extern "system" fn notify_file_close_completion<
+    T: SyncFilter + 'static,
+>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -214,13 +236,20 @@ pub unsafe extern "system" fn notify_dehydrate<T: SyncFilter + 'static>(
             return;
         };
 
-        if let Err(fail_err) = command::Dehydrate::fail(connection_key, transfer_key, e) {
-            log::error!("failed to report dehydrate error to filter: {:?}", fail_err);
+        if let Err(fail_err) =
+            command::Dehydrate::fail(connection_key, transfer_key, e)
+        {
+            log::error!(
+                "failed to report dehydrate error to filter: {:?}",
+                fail_err
+            );
         }
     }
 }
 
-pub unsafe extern "system" fn notify_dehydrate_completion<T: SyncFilter + 'static>(
+pub unsafe extern "system" fn notify_dehydrate_completion<
+    T: SyncFilter + 'static,
+>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -242,18 +271,28 @@ pub unsafe extern "system" fn notify_delete<T: SyncFilter + 'static>(
         let transfer_key = request.transfer_key();
         let ticket = ticket::Delete::new(connection_key, transfer_key);
 
-        let Err(e) = filter.delete(request, ticket, info::Delete((*params).Anonymous.Delete))
-        else {
+        let Err(e) = filter.delete(
+            request,
+            ticket,
+            info::Delete((*params).Anonymous.Delete),
+        ) else {
             return;
         };
 
-        if let Err(fail_err) = command::Delete::fail(connection_key, transfer_key, e) {
-            log::error!("failed to report delete error to filter: {:?}", fail_err);
+        if let Err(fail_err) =
+            command::Delete::fail(connection_key, transfer_key, e)
+        {
+            log::error!(
+                "failed to report delete error to filter: {:?}",
+                fail_err
+            );
         }
     }
 }
 
-pub unsafe extern "system" fn notify_delete_completion<T: SyncFilter + 'static>(
+pub unsafe extern "system" fn notify_delete_completion<
+    T: SyncFilter + 'static,
+>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -274,19 +313,27 @@ pub unsafe extern "system" fn notify_rename<T: SyncFilter + 'static>(
         let connection_key = request.connection_key();
         let transfer_key = request.transfer_key();
         let ticket = ticket::Rename::new(connection_key, transfer_key);
-        let info = info::Rename((*params).Anonymous.Rename, request.volume_letter());
+        let info =
+            info::Rename((*params).Anonymous.Rename, request.volume_letter());
 
         let Err(e) = filter.rename(request, ticket, info) else {
             return;
         };
 
-        if let Err(fail_err) = command::Rename::fail(connection_key, transfer_key, e) {
-            log::error!("failed to report rename error to filter: {:?}", fail_err);
+        if let Err(fail_err) =
+            command::Rename::fail(connection_key, transfer_key, e)
+        {
+            log::error!(
+                "failed to report rename error to filter: {:?}",
+                fail_err
+            );
         }
     }
 }
 
-pub unsafe extern "system" fn notify_rename_completion<T: SyncFilter + 'static>(
+pub unsafe extern "system" fn notify_rename_completion<
+    T: SyncFilter + 'static,
+>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -303,25 +350,57 @@ pub unsafe extern "system" fn notify_rename_completion<T: SyncFilter + 'static>(
 unsafe fn filter_from_info<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
 ) -> Option<Arc<T>> {
-    // get the original weak arc
-    let weak = Weak::from_raw((*info).CallbackContext as *mut T);
-    // attempt to upgrade it to a strong arc
-    match weak.upgrade() {
-        // if the memory exists then the filter hasn't been disconnected
-        Some(strong) => {
-            // forget the original weak arc for next use
-            let _ = Weak::into_raw(weak);
-            // return the strong arc
-            Some(strong)
+    // SAFETY: Native code supplies valid callback info and the Arc-owned Weak.
+    unsafe { (*info).CallbackContext.cast::<Weak<T>>().as_ref()? }.upgrade()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::CResult;
+
+    struct TestFilter;
+
+    impl SyncFilter for TestFilter {
+        fn fetch_data(
+            &self,
+            _: Request,
+            _: ticket::FetchData,
+            _: info::FetchData,
+        ) -> CResult<()> {
+            Ok(())
         }
-        // if the memory is freed then the filter is disconnected
-        None => {
-            // TODO: the weak arc should be freed on disconnect making this scenario
-            // relatively impossible. Although, if I free the weak arc and by some chance
-            // a callback is called, then it could be reading memory from a dangling pointer.
-            // I could either introduce some mega hack to free the memory after x seconds or
-            // suffer from a few bytes of memory leak..
-            None
-        }
+    }
+
+    #[test]
+    fn callback_context_is_borrowed_across_concurrent_callbacks() {
+        let filter = Arc::new(TestFilter);
+        let context = Arc::new(Arc::downgrade(&filter));
+        let info = CF_CALLBACK_INFO {
+            CallbackContext: Arc::as_ptr(&context).cast_mut().cast(),
+            ..Default::default()
+        };
+        let context_owner = context;
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                let context = &context_owner;
+                scope.spawn(move || {
+                    let info = CF_CALLBACK_INFO {
+                        CallbackContext: Arc::as_ptr(context).cast_mut().cast(),
+                        ..Default::default()
+                    };
+                    for _ in 0..100 {
+                        assert!(unsafe {
+                            filter_from_info::<TestFilter>(&info)
+                        }
+                        .is_some());
+                    }
+                });
+            }
+        });
+        assert!(unsafe { filter_from_info::<TestFilter>(&info) }.is_some());
+        assert_eq!(Arc::weak_count(&filter), 1);
+        drop(filter);
+        assert!(unsafe { filter_from_info::<TestFilter>(&info) }.is_none());
     }
 }
