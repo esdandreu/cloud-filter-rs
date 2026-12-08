@@ -4,7 +4,7 @@ use std::{
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::{
-        mpsc::{self, Receiver, Sender, TryRecvError},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
         Arc,
     },
     thread,
@@ -40,6 +40,8 @@ use crate::{
 /// A builder to create a new connection for the sync root at the specified path.
 #[derive(Debug, Clone, Copy)]
 pub struct Session(CF_CONNECT_FLAGS);
+
+const WATCH_INTERVAL: Duration = Duration::from_millis(300);
 
 impl Session {
     /// Create a new [Session].
@@ -179,7 +181,8 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
                         }
                         if !matches!(rx.try_recv(), Err(TryRecvError::Empty)) {
                             return finish_pending_read(
-                                unsafe {
+                                &rx,
+                                || unsafe {
                                     CancelIoEx(
                                         HANDLE(sync_root.as_raw_handle() as _),
                                         Some(overlapped.as_ptr()),
@@ -190,14 +193,14 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
                                         HANDLE(sync_root.as_raw_handle() as _),
                                         overlapped.as_ptr(),
                                         transferred.as_mut_ptr(),
-                                        true,
+                                        false,
                                     )
                                 },
                                 &result_tx,
                             );
                         }
 
-                        thread::sleep(Duration::from_millis(300));
+                        thread::sleep(WATCH_INTERVAL);
                         continue;
                     }
 
@@ -246,35 +249,49 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
 }
 
 fn finish_pending_read(
-    cancellation: core::Result<()>,
+    requests: &Receiver<()>,
+    mut cancel: impl FnMut() -> core::Result<()>,
     mut complete: impl FnMut() -> core::Result<()>,
     result_tx: &Sender<core::Result<core::Result<()>>>,
 ) -> core::Result<()> {
-    if let Err(error) = cancellation {
-        if error.code() != ERROR_NOT_FOUND.to_hresult() {
-            let error = core::Error::new(
-                error.code(),
-                format!("cancel root watcher: {error}"),
-            );
-            if result_tx.send(Err(error.clone())).is_err() {
-                log::error!("root watcher cancellation failed: {:?}", error);
+    let mut cancel_requested = true;
+    loop {
+        if cancel_requested {
+            if let Err(error) = cancel() {
+                if error.code() != ERROR_NOT_FOUND.to_hresult() {
+                    let error = core::Error::new(
+                        error.code(),
+                        format!("cancel root watcher: {error}"),
+                    );
+                    if result_tx.send(Err(error.clone())).is_err() {
+                        log::error!(
+                            "root watcher cancellation failed: {:?}",
+                            error
+                        );
+                    }
+                }
             }
         }
-    }
-    // The worker retains the buffer and OVERLAPPED until the read finishes.
 
-    loop {
         match complete() {
-            Err(error) if error.code() == ERROR_IO_INCOMPLETE.to_hresult() => {
-                continue
-            }
+            Err(error) if error.code() == ERROR_IO_INCOMPLETE.to_hresult() => {}
             Err(error)
                 if error.code() == ERROR_OPERATION_ABORTED.to_hresult() =>
             {
-                return Ok(())
+                return Ok(());
             }
             result => return result,
         }
+
+        // The worker still owns the I/O buffer even after the caller drops.
+        cancel_requested = match requests.recv_timeout(WATCH_INTERVAL) {
+            Ok(()) => true,
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => {
+                thread::sleep(WATCH_INTERVAL);
+                false
+            }
+        };
     }
 }
 
@@ -284,17 +301,33 @@ mod tests {
     use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
 
     #[test]
-    fn cancellation_failure_is_reported_before_pending_io_finishes() {
+    fn cancellation_failure_retries_pending_io_on_the_next_request() {
+        let (request, requests) = mpsc::channel();
         let (result_tx, result_rx) = mpsc::channel();
-        let (finish_tx, finish_rx) = mpsc::channel();
-        let error = core::Error::from(ERROR_ACCESS_DENIED.to_hresult());
-        let expected = error.code();
+        let denied = ERROR_ACCESS_DENIED.to_hresult();
         let worker = thread::spawn(move || {
+            let cancelled = std::cell::Cell::new(false);
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let mut attempts = 0;
             finish_pending_read(
-                Err(error),
+                &requests,
                 || {
-                    finish_rx.recv().unwrap();
-                    Err(core::Error::from(ERROR_OPERATION_ABORTED.to_hresult()))
+                    attempts += 1;
+                    if attempts == 1 {
+                        return Err(core::Error::from(denied));
+                    }
+                    cancelled.set(true);
+                    Ok(())
+                },
+                || {
+                    let code = if cancelled.get() {
+                        ERROR_OPERATION_ABORTED
+                    } else if std::time::Instant::now() >= deadline {
+                        ERROR_ACCESS_DENIED
+                    } else {
+                        ERROR_IO_INCOMPLETE
+                    };
+                    Err(core::Error::from(code.to_hresult()))
                 },
                 &result_tx,
             )
@@ -302,22 +335,24 @@ mod tests {
 
         assert_eq!(
             result_rx
-                .recv_timeout(Duration::from_secs(1))
+                .recv_timeout(Duration::from_secs(2))
                 .unwrap()
                 .unwrap_err()
                 .code(),
-            expected,
+            denied,
         );
         assert!(!worker.is_finished());
-        finish_tx.send(()).unwrap();
+        request.send(()).unwrap();
         worker.join().unwrap().unwrap();
     }
 
     #[test]
     fn cancellation_race_and_terminal_errors_are_distinguished() {
         let (result_tx, result_rx) = mpsc::channel();
+        let (_request, requests) = mpsc::channel();
         let result = finish_pending_read(
-            Err(core::Error::from(ERROR_NOT_FOUND.to_hresult())),
+            &requests,
+            || Err(core::Error::from(ERROR_NOT_FOUND.to_hresult())),
             || Ok(()),
             &result_tx,
         );
@@ -326,7 +361,8 @@ mod tests {
 
         let mut calls = 0;
         let result = finish_pending_read(
-            Ok(()),
+            &requests,
+            || Ok(()),
             || {
                 calls += 1;
                 if calls == 1 {
@@ -341,7 +377,8 @@ mod tests {
         assert_eq!(calls, 2);
 
         let result = finish_pending_read(
-            Ok(()),
+            &requests,
+            || Ok(()),
             || Err(core::Error::from(ERROR_ACCESS_DENIED.to_hresult())),
             &result_tx,
         );
