@@ -84,22 +84,21 @@ impl Command for Write<'_> {
     }
 }
 
-impl Fallible for Write<'_> {
-    fn fail(
+impl Write<'_> {
+    pub fn fail(
         connection_key: RawConnectionKey,
         transfer_key: RawTransferKey,
         error_kind: CloudErrorKind,
-    ) -> core::Result<Self::Result> {
+        range: Range<i64>,
+    ) -> core::Result<()> {
         execute::<Self>(
             CF_OPERATION_PARAMETERS_0 {
                 TransferData: CF_OPERATION_PARAMETERS_0_6 {
                     Flags: CloudFilters::CF_OPERATION_TRANSFER_DATA_FLAG_NONE,
                     CompletionStatus: error_kind.into(),
-                    // TODO: SAME HERE AS BELOW?
-                    Buffer: [0; 1].as_mut_ptr() as *mut _,
-                    Offset: 0,
-                    // TODO: DOES THIS HAVE TO BE DEFINED?
-                    Length: 0,
+                    Buffer: ptr::null_mut(),
+                    Offset: range.start,
+                    Length: range.end - range.start,
                 },
             },
             connection_key,
@@ -238,19 +237,20 @@ impl Command for Validate {
     }
 }
 
-impl Fallible for Validate {
-    fn fail(
+impl Validate {
+    pub fn fail(
         connection_key: RawConnectionKey,
         transfer_key: RawTransferKey,
         error_kind: CloudErrorKind,
-    ) -> core::Result<Self::Result> {
+        range: Range<i64>,
+    ) -> core::Result<()> {
         execute::<Self>(
             CF_OPERATION_PARAMETERS_0 {
                 AckData: CF_OPERATION_PARAMETERS_0_0 {
                     Flags: CloudFilters::CF_OPERATION_ACK_DATA_FLAG_NONE,
                     CompletionStatus: error_kind.into(),
-                    Offset: 0,
-                    Length: 0,
+                    Offset: range.start,
+                    Length: range.end - range.start,
                 },
             },
             connection_key,

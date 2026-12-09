@@ -3,9 +3,7 @@ use std::sync::{
     Arc, Weak,
 };
 
-use windows::Win32::Storage::CloudFilters::{
-    CfDisconnectSyncRoot, CF_CONNECTION_KEY,
-};
+use windows::Win32::Storage::CloudFilters::{CfDisconnectSyncRoot, CF_CONNECTION_KEY};
 
 use crate::filter::{Callbacks, RawConnectionKey};
 
@@ -32,9 +30,7 @@ impl<T> Connection<T> {
     pub(crate) fn new(
         connection_key: RawConnectionKey,
         cancel_token: Sender<()>,
-        watcher_result: Receiver<
-            windows::core::Result<windows::core::Result<()>>,
-        >,
+        watcher_result: Receiver<windows::core::Result<windows::core::Result<()>>>,
         callbacks: Arc<Callbacks>,
         filter: Arc<T>,
         context: Arc<Weak<T>>,
@@ -104,9 +100,7 @@ impl<T> Connection<T> {
                 log::error!("root watcher stopped with an error: {:?}", error);
             }
             None => {
-                log::error!(
-                    "root watcher stopped without reporting its result"
-                );
+                log::error!("root watcher stopped without reporting its result");
             }
         }
         Ok(())
@@ -205,13 +199,10 @@ mod tests {
         let context = Arc::new(Arc::downgrade(&filter));
         let table_lifetime = Arc::downgrade(&callbacks);
         let context_lifetime = Arc::downgrade(&context);
-        let mut connection = Connection::new(
-            0, cancel_tx, result_rx, callbacks, filter, context,
-        );
+        let mut connection = Connection::new(0, cancel_tx, result_rx, callbacks, filter, context);
 
-        let error = connection.disconnect_with(|| {
-            Err(windows::core::Error::from(ERROR_ACCESS_DENIED.to_hresult()))
-        });
+        let error = connection
+            .disconnect_with(|| Err(windows::core::Error::from(ERROR_ACCESS_DENIED.to_hresult())));
         assert_eq!(error.unwrap_err().code(), ERROR_ACCESS_DENIED.to_hresult());
         assert!(table_lifetime.upgrade().is_some());
         assert!(context_lifetime.upgrade().is_some());

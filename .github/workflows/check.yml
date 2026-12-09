@@ -29,6 +29,9 @@ jobs:
         run: cargo clippy --all-features --workspace
         env:
           RUSTFLAGS: "-Dwarnings"
+
+      - name: Windows unit tests
+        run: cargo test --lib --all-features
   
   format:
     runs-on: windows-latest
