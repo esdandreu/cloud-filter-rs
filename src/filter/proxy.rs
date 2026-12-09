@@ -1,6 +1,9 @@
 #![allow(clippy::missing_safety_doc)]
 
-use std::sync::{Arc, Weak};
+use std::{
+    ops::Range,
+    sync::{Arc, Weak},
+};
 
 use windows::Win32::Storage::CloudFilters::{
     self, CF_CALLBACK_INFO, CF_CALLBACK_PARAMETERS, CF_CALLBACK_REGISTRATION,
@@ -8,6 +11,7 @@ use windows::Win32::Storage::CloudFilters::{
 
 use crate::{
     command::{self, Fallible},
+    error::CloudErrorKind,
     filter::{info, ticket, Request, SyncFilter},
 };
 
@@ -76,31 +80,46 @@ pub fn callbacks<T: SyncFilter + 'static>() -> Callbacks {
     )
 }
 
+fn failure_range(offset: i64, length: i64, file_size: i64) -> Range<i64> {
+    const ALIGNMENT: u64 = 4096;
+    let end = if length == -1 {
+        file_size
+    } else {
+        offset.saturating_add(length)
+    };
+    // CfExecute only fails I/O that overlaps this range and requires page
+    // boundaries except at EOF.
+    let start = (offset as u64 / ALIGNMENT * ALIGNMENT) as i64;
+    let end = (end as u64)
+        .next_multiple_of(ALIGNMENT)
+        .min(file_size as u64) as i64;
+    start..end
+}
+
 pub unsafe extern "system" fn fetch_data<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
-    if let Some(filter) = filter_from_info::<T>(info) {
-        let request = Request::new(*info);
-        let connection_key = request.connection_key();
-        let transfer_key = request.transfer_key();
-        let ticket = ticket::FetchData::new(connection_key, transfer_key);
-
-        let Err(e) = filter.fetch_data(
-            request,
-            ticket,
-            info::FetchData((*params).Anonymous.FetchData),
-        ) else {
-            return;
-        };
-
-        if let Err(fail_err) =
-            command::Write::fail(connection_key, transfer_key, e)
-        {
-            log::error!(
-                "failed to report fetch_data error to filter: {:?}",
-                fail_err
-            );
+    let request = Request::new(*info);
+    let connection_key = request.connection_key();
+    let transfer_key = request.transfer_key();
+    let fetch = &(*params).Anonymous.FetchData;
+    let result =
+        filter_from_info::<T>(info).map_or(Err(CloudErrorKind::ProviderNotRunning), |filter| {
+            filter.fetch_data(
+                request,
+                ticket::FetchData::new(connection_key, transfer_key),
+                info::FetchData(*fetch),
+            )
+        });
+    if let Err(error) = result {
+        let range = failure_range(
+            fetch.RequiredFileOffset,
+            fetch.RequiredLength,
+            (*info).FileSize,
+        );
+        if let Err(failure) = command::Write::fail(connection_key, transfer_key, error, range) {
+            log::error!("failed to report fetch_data error to filter: {:?}", failure);
         }
     }
 }
@@ -109,26 +128,28 @@ pub unsafe extern "system" fn validate_data<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
-    if let Some(filter) = filter_from_info::<T>(info) {
-        let request = Request::new(*info);
-        let connection_key = request.connection_key();
-        let transfer_key = request.transfer_key();
-        let ticket = ticket::ValidateData::new(connection_key, transfer_key);
-
-        let Err(e) = filter.validate_data(
-            request,
-            ticket,
-            info::ValidateData((*params).Anonymous.ValidateData),
-        ) else {
-            return;
-        };
-
-        if let Err(fail_err) =
-            command::Validate::fail(connection_key, transfer_key, e)
-        {
+    let request = Request::new(*info);
+    let connection_key = request.connection_key();
+    let transfer_key = request.transfer_key();
+    let validate = &(*params).Anonymous.ValidateData;
+    let result =
+        filter_from_info::<T>(info).map_or(Err(CloudErrorKind::ProviderNotRunning), |filter| {
+            filter.validate_data(
+                request,
+                ticket::ValidateData::new(connection_key, transfer_key),
+                info::ValidateData(*validate),
+            )
+        });
+    if let Err(error) = result {
+        let range = failure_range(
+            validate.RequiredFileOffset,
+            validate.RequiredLength,
+            (*info).FileSize,
+        );
+        if let Err(failure) = command::Validate::fail(connection_key, transfer_key, error, range) {
             log::error!(
                 "failed to report validate_data error to filter: {:?}",
-                fail_err
+                failure
             );
         }
     }
@@ -150,35 +171,29 @@ pub unsafe extern "system" fn fetch_placeholders<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
-    if let Some(filter) = filter_from_info::<T>(info) {
-        let request = Request::new(*info);
-        let connection_key = request.connection_key();
-        let transfer_key = request.transfer_key();
-        let ticket =
-            ticket::FetchPlaceholders::new(connection_key, transfer_key);
-
-        let Err(e) = filter.fetch_placeholders(
-            request,
-            ticket,
-            info::FetchPlaceholders((*params).Anonymous.FetchPlaceholders),
-        ) else {
-            return;
-        };
-
-        if let Err(fail_err) =
-            command::CreatePlaceholders::fail(connection_key, transfer_key, e)
+    let request = Request::new(*info);
+    let connection_key = request.connection_key();
+    let transfer_key = request.transfer_key();
+    let result =
+        filter_from_info::<T>(info).map_or(Err(CloudErrorKind::ProviderNotRunning), |filter| {
+            filter.fetch_placeholders(
+                request,
+                ticket::FetchPlaceholders::new(connection_key, transfer_key),
+                info::FetchPlaceholders((*params).Anonymous.FetchPlaceholders),
+            )
+        });
+    if let Err(error) = result {
+        if let Err(failure) = command::CreatePlaceholders::fail(connection_key, transfer_key, error)
         {
             log::error!(
                 "failed to report fetch_placeholders error to filter: {:?}",
-                fail_err
+                failure
             );
         }
     }
 }
 
-pub unsafe extern "system" fn cancel_fetch_placeholders<
-    T: SyncFilter + 'static,
->(
+pub unsafe extern "system" fn cancel_fetch_placeholders<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -190,9 +205,7 @@ pub unsafe extern "system" fn cancel_fetch_placeholders<
     }
 }
 
-pub unsafe extern "system" fn notify_file_open_completion<
-    T: SyncFilter + 'static,
->(
+pub unsafe extern "system" fn notify_file_open_completion<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -204,9 +217,7 @@ pub unsafe extern "system" fn notify_file_open_completion<
     }
 }
 
-pub unsafe extern "system" fn notify_file_close_completion<
-    T: SyncFilter + 'static,
->(
+pub unsafe extern "system" fn notify_file_close_completion<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -222,34 +233,25 @@ pub unsafe extern "system" fn notify_dehydrate<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
-    if let Some(filter) = filter_from_info::<T>(info) {
-        let request = Request::new(*info);
-        let connection_key = request.connection_key();
-        let transfer_key = request.transfer_key();
-        let ticket = ticket::Dehydrate::new(connection_key, transfer_key);
-
-        let Err(e) = filter.dehydrate(
-            request,
-            ticket,
-            info::Dehydrate((*params).Anonymous.Dehydrate),
-        ) else {
-            return;
-        };
-
-        if let Err(fail_err) =
-            command::Dehydrate::fail(connection_key, transfer_key, e)
-        {
-            log::error!(
-                "failed to report dehydrate error to filter: {:?}",
-                fail_err
-            );
+    let request = Request::new(*info);
+    let connection_key = request.connection_key();
+    let transfer_key = request.transfer_key();
+    let result =
+        filter_from_info::<T>(info).map_or(Err(CloudErrorKind::ProviderNotRunning), |filter| {
+            filter.dehydrate(
+                request,
+                ticket::Dehydrate::new(connection_key, transfer_key),
+                info::Dehydrate((*params).Anonymous.Dehydrate),
+            )
+        });
+    if let Err(error) = result {
+        if let Err(failure) = command::Dehydrate::fail(connection_key, transfer_key, error) {
+            log::error!("failed to report dehydrate error to filter: {:?}", failure);
         }
     }
 }
 
-pub unsafe extern "system" fn notify_dehydrate_completion<
-    T: SyncFilter + 'static,
->(
+pub unsafe extern "system" fn notify_dehydrate_completion<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -265,34 +267,25 @@ pub unsafe extern "system" fn notify_delete<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
-    if let Some(filter) = filter_from_info::<T>(info) {
-        let request = Request::new(*info);
-        let connection_key = request.connection_key();
-        let transfer_key = request.transfer_key();
-        let ticket = ticket::Delete::new(connection_key, transfer_key);
-
-        let Err(e) = filter.delete(
-            request,
-            ticket,
-            info::Delete((*params).Anonymous.Delete),
-        ) else {
-            return;
-        };
-
-        if let Err(fail_err) =
-            command::Delete::fail(connection_key, transfer_key, e)
-        {
-            log::error!(
-                "failed to report delete error to filter: {:?}",
-                fail_err
-            );
+    let request = Request::new(*info);
+    let connection_key = request.connection_key();
+    let transfer_key = request.transfer_key();
+    let result =
+        filter_from_info::<T>(info).map_or(Err(CloudErrorKind::ProviderNotRunning), |filter| {
+            filter.delete(
+                request,
+                ticket::Delete::new(connection_key, transfer_key),
+                info::Delete((*params).Anonymous.Delete),
+            )
+        });
+    if let Err(error) = result {
+        if let Err(failure) = command::Delete::fail(connection_key, transfer_key, error) {
+            log::error!("failed to report delete error to filter: {:?}", failure);
         }
     }
 }
 
-pub unsafe extern "system" fn notify_delete_completion<
-    T: SyncFilter + 'static,
->(
+pub unsafe extern "system" fn notify_delete_completion<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -308,32 +301,26 @@ pub unsafe extern "system" fn notify_rename<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
-    if let Some(filter) = filter_from_info::<T>(info) {
-        let request = Request::new(*info);
-        let connection_key = request.connection_key();
-        let transfer_key = request.transfer_key();
-        let ticket = ticket::Rename::new(connection_key, transfer_key);
-        let info =
-            info::Rename((*params).Anonymous.Rename, request.volume_letter());
-
-        let Err(e) = filter.rename(request, ticket, info) else {
-            return;
-        };
-
-        if let Err(fail_err) =
-            command::Rename::fail(connection_key, transfer_key, e)
-        {
-            log::error!(
-                "failed to report rename error to filter: {:?}",
-                fail_err
-            );
+    let request = Request::new(*info);
+    let connection_key = request.connection_key();
+    let transfer_key = request.transfer_key();
+    let result =
+        filter_from_info::<T>(info).map_or(Err(CloudErrorKind::ProviderNotRunning), |filter| {
+            let info = info::Rename((*params).Anonymous.Rename, request.volume_letter());
+            filter.rename(
+                request,
+                ticket::Rename::new(connection_key, transfer_key),
+                info,
+            )
+        });
+    if let Err(error) = result {
+        if let Err(failure) = command::Rename::fail(connection_key, transfer_key, error) {
+            log::error!("failed to report rename error to filter: {:?}", failure);
         }
     }
 }
 
-pub unsafe extern "system" fn notify_rename_completion<
-    T: SyncFilter + 'static,
->(
+pub unsafe extern "system" fn notify_rename_completion<T: SyncFilter + 'static>(
     info: *const CF_CALLBACK_INFO,
     params: *const CF_CALLBACK_PARAMETERS,
 ) {
@@ -362,12 +349,7 @@ mod tests {
     struct TestFilter;
 
     impl SyncFilter for TestFilter {
-        fn fetch_data(
-            &self,
-            _: Request,
-            _: ticket::FetchData,
-            _: info::FetchData,
-        ) -> CResult<()> {
+        fn fetch_data(&self, _: Request, _: ticket::FetchData, _: info::FetchData) -> CResult<()> {
             Ok(())
         }
     }
@@ -390,10 +372,7 @@ mod tests {
                         ..Default::default()
                     };
                     for _ in 0..100 {
-                        assert!(unsafe {
-                            filter_from_info::<TestFilter>(&info)
-                        }
-                        .is_some());
+                        assert!(unsafe { filter_from_info::<TestFilter>(&info) }.is_some());
                     }
                 });
             }
@@ -402,5 +381,12 @@ mod tests {
         assert_eq!(Arc::weak_count(&filter), 1);
         drop(filter);
         assert!(unsafe { filter_from_info::<TestFilter>(&info) }.is_none());
+    }
+
+    #[test]
+    fn failure_covers_requested_bytes_on_page_boundaries_or_eof() {
+        assert_eq!(failure_range(4100, 4096, 16384), 4096..12288);
+        assert_eq!(failure_range(4096, 5, 4101), 4096..4101);
+        assert_eq!(failure_range(4096, -1, 10001), 4096..10001);
     }
 }

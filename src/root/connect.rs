@@ -1,11 +1,9 @@
 use std::sync::{
-    mpsc::{Receiver, Sender, TryRecvError},
+    mpsc::{Receiver, Sender},
     Arc, Weak,
 };
 
-use windows::Win32::Storage::CloudFilters::{
-    CfDisconnectSyncRoot, CF_CONNECTION_KEY,
-};
+use windows::Win32::Storage::CloudFilters::{CfDisconnectSyncRoot, CF_CONNECTION_KEY};
 
 use crate::filter::{Callbacks, RawConnectionKey};
 
@@ -20,7 +18,6 @@ pub struct Connection<F> {
 
     cancel_token: Sender<()>,
     watcher_result: Receiver<windows::core::Result<windows::core::Result<()>>>,
-    watcher_error: Option<windows::core::Error>,
     watcher_stopped: bool,
 
     registration: Option<(Arc<Callbacks>, Arc<Weak<F>>)>,
@@ -33,9 +30,7 @@ impl<T> Connection<T> {
     pub(crate) fn new(
         connection_key: RawConnectionKey,
         cancel_token: Sender<()>,
-        watcher_result: Receiver<
-            windows::core::Result<windows::core::Result<()>>,
-        >,
+        watcher_result: Receiver<windows::core::Result<windows::core::Result<()>>>,
         callbacks: Arc<Callbacks>,
         filter: Arc<T>,
         context: Arc<Weak<T>>,
@@ -44,7 +39,6 @@ impl<T> Connection<T> {
             connection_key,
             cancel_token,
             watcher_result,
-            watcher_error: None,
             watcher_stopped: false,
             registration: Some((callbacks, context)),
             filter,
@@ -59,6 +53,11 @@ impl<T> Connection<T> {
     /// A reference to the inner [SyncFilter][crate::filter::SyncFilter] struct.
     pub fn filter(&self) -> &T {
         &self.filter
+    }
+
+    /// Reports whether Windows can still issue callbacks on this connection.
+    pub fn is_connected(&self) -> bool {
+        self.registration.is_some()
     }
 
     /// Disconnects the sync root and waits for the watcher to stop.
@@ -89,33 +88,19 @@ impl<T> Connection<T> {
         }
 
         let _ = self.cancel_token.send(());
-        let terminal = loop {
-            let message = if let Some(error) = &self.watcher_error {
-                match self.watcher_result.try_recv() {
-                    Ok(message) => Some(message),
-                    Err(TryRecvError::Empty) => return Err(error.clone()),
-                    Err(TryRecvError::Disconnected) => None,
-                }
-            } else {
-                self.watcher_result.recv().ok()
-            };
-            match message {
-                Some(Ok(outcome)) => break Some(outcome),
-                Some(Err(error)) => self.watcher_error = Some(error),
-                None => break None,
-            }
+        let terminal = match self.watcher_result.recv() {
+            Ok(Ok(outcome)) => Some(outcome),
+            Ok(Err(error)) => return Err(error),
+            Err(_) => None,
         };
         self.watcher_stopped = true;
-        self.watcher_error = None;
         match terminal {
             Some(Ok(())) => {}
             Some(Err(error)) => {
                 log::error!("root watcher stopped with an error: {:?}", error);
             }
             None => {
-                log::error!(
-                    "root watcher stopped without reporting its result"
-                );
+                log::error!("root watcher stopped without reporting its result");
             }
         }
         Ok(())
@@ -146,7 +131,7 @@ mod tests {
 
     #[test]
     fn disconnect_retries_after_early_watcher_error() {
-        let (cancel_tx, _cancel_rx) = mpsc::channel();
+        let (cancel_tx, cancel_rx) = mpsc::channel();
         let (result_tx, result_rx) = mpsc::channel();
         let mut connection = Connection::new(
             0,
@@ -157,18 +142,28 @@ mod tests {
             Arc::new(Weak::new()),
         );
         let early_error = ERROR_ACCESS_DENIED.to_hresult();
-        result_tx
-            .send(Err(windows::core::Error::from(early_error)))
-            .unwrap();
+        let watcher = std::thread::spawn(move || {
+            cancel_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap();
+            result_tx
+                .send(Err(windows::core::Error::from(early_error)))
+                .unwrap();
+            cancel_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap();
+            result_tx.send(Ok(Ok(()))).unwrap();
+        });
 
         assert_eq!(
             connection.disconnect_with(|| Ok(())).unwrap_err().code(),
             early_error
         );
-        assert_eq!(connection.disconnect().unwrap_err().code(), early_error);
-
-        result_tx.send(Ok(Ok(()))).unwrap();
-        connection.disconnect().expect("watcher stopped");
+        assert!(!connection.is_connected());
+        connection
+            .disconnect()
+            .expect("watcher retried and stopped");
+        watcher.join().unwrap();
     }
 
     #[test]
@@ -204,13 +199,10 @@ mod tests {
         let context = Arc::new(Arc::downgrade(&filter));
         let table_lifetime = Arc::downgrade(&callbacks);
         let context_lifetime = Arc::downgrade(&context);
-        let mut connection = Connection::new(
-            0, cancel_tx, result_rx, callbacks, filter, context,
-        );
+        let mut connection = Connection::new(0, cancel_tx, result_rx, callbacks, filter, context);
 
-        let error = connection.disconnect_with(|| {
-            Err(windows::core::Error::from(ERROR_ACCESS_DENIED.to_hresult()))
-        });
+        let error = connection
+            .disconnect_with(|| Err(windows::core::Error::from(ERROR_ACCESS_DENIED.to_hresult())));
         assert_eq!(error.unwrap_err().code(), ERROR_ACCESS_DENIED.to_hresult());
         assert!(table_lifetime.upgrade().is_some());
         assert!(context_lifetime.upgrade().is_some());

@@ -4,8 +4,8 @@ use std::{
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::{
-        mpsc::{self, Receiver, Sender, TryRecvError},
-        Arc,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+        Arc, Weak,
     },
     thread,
     time::Duration,
@@ -15,16 +15,12 @@ use widestring::{U16CString, U16Str};
 use windows::{
     core::{self, PCWSTR},
     Win32::{
-        Foundation::{
-            ERROR_IO_INCOMPLETE, ERROR_NOT_FOUND, ERROR_OPERATION_ABORTED,
-            HANDLE,
-        },
+        Foundation::{ERROR_IO_INCOMPLETE, ERROR_NOT_FOUND, ERROR_OPERATION_ABORTED, HANDLE},
         Storage::{
             CloudFilters::{self, CfConnectSyncRoot, CF_CONNECT_FLAGS},
             FileSystem::{
-                ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS,
-                FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
-                FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_INFORMATION,
+                ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+                FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_INFORMATION,
             },
         },
         System::IO::{CancelIoEx, GetOverlappedResult},
@@ -40,6 +36,8 @@ use crate::{
 /// A builder to create a new connection for the sync root at the specified path.
 #[derive(Debug, Clone, Copy)]
 pub struct Session(CF_CONNECT_FLAGS);
+
+const WATCH_INTERVAL: Duration = Duration::from_millis(300);
 
 impl Session {
     /// Create a new [Session].
@@ -59,11 +57,7 @@ impl Session {
     }
 
     /// Initiates a connection to the sync root with the given [SyncFilter].
-    pub fn connect<P, F>(
-        self,
-        path: P,
-        filter: F,
-    ) -> core::Result<Connection<F>>
+    pub fn connect<P, F>(self, path: P, filter: F) -> core::Result<Connection<F>>
     where
         P: AsRef<Path>,
         F: SyncFilter + 'static,
@@ -72,7 +66,7 @@ impl Session {
         let callbacks = Arc::new(filter::callbacks::<F>());
         let context = Arc::new(Arc::downgrade(&filter));
         let (cancel_token, watcher_result, start) =
-            spawn_root_watcher(path.as_ref().to_path_buf(), filter.clone())?;
+            spawn_root_watcher(path.as_ref().to_path_buf(), Arc::downgrade(&filter))?;
         // SAFETY: Both allocations outlive the native registration.
         let key = unsafe {
             CfConnectSyncRoot(
@@ -127,7 +121,7 @@ impl Default for Session {
 
 fn spawn_root_watcher<T: SyncFilter + 'static>(
     path: PathBuf,
-    filter: Arc<T>,
+    filter: Weak<T>,
 ) -> core::Result<(
     Sender<()>,
     Receiver<core::Result<core::Result<()>>>,
@@ -146,8 +140,7 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
         }
         let result = (|| {
             const CHANGE_BUF_SIZE: usize = 1024;
-            let mut changes_buf =
-                MaybeUninit::<[u8; CHANGE_BUF_SIZE]>::zeroed();
+            let mut changes_buf = MaybeUninit::<[u8; CHANGE_BUF_SIZE]>::zeroed();
             let mut overlapped = MaybeUninit::zeroed();
             let mut transferred = MaybeUninit::zeroed();
 
@@ -179,7 +172,8 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
                         }
                         if !matches!(rx.try_recv(), Err(TryRecvError::Empty)) {
                             return finish_pending_read(
-                                unsafe {
+                                &rx,
+                                || unsafe {
                                     CancelIoEx(
                                         HANDLE(sync_root.as_raw_handle() as _),
                                         Some(overlapped.as_ptr()),
@@ -190,14 +184,14 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
                                         HANDLE(sync_root.as_raw_handle() as _),
                                         overlapped.as_ptr(),
                                         transferred.as_mut_ptr(),
-                                        true,
+                                        false,
                                     )
                                 },
                                 &result_tx,
                             );
                         }
 
-                        thread::sleep(Duration::from_millis(300));
+                        thread::sleep(WATCH_INTERVAL);
                         continue;
                     }
 
@@ -206,14 +200,12 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
                     }
 
                     let mut changes = Vec::with_capacity(8);
-                    let mut entry =
-                        changes_buf.as_ptr() as *const FILE_NOTIFY_INFORMATION;
+                    let mut entry = changes_buf.as_ptr() as *const FILE_NOTIFY_INFORMATION;
                     loop {
                         let relative = unsafe {
                             U16Str::from_ptr(
                                 &(*entry).FileName as *const _,
-                                (*entry).FileNameLength as usize
-                                    / mem::size_of::<u16>(),
+                                (*entry).FileNameLength as usize / mem::size_of::<u16>(),
                             )
                         };
 
@@ -222,19 +214,18 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
                         if unsafe { *entry }.NextEntryOffset == 0 {
                             break;
                         }
-                        entry = unsafe {
-                            entry.byte_add((*entry).NextEntryOffset as _)
-                        };
+                        entry = unsafe { entry.byte_add((*entry).NextEntryOffset as _) };
                     }
 
-                    filter.state_changed(changes);
+                    if let Some(filter) = filter.upgrade() {
+                        filter.state_changed(changes);
+                    }
                     break;
                 }
             }
             Ok(())
         })();
         drop(sync_root);
-        drop(filter);
         if let Err(e) = result_tx.send(Ok(result)) {
             if let Ok(Err(error)) = e.0 {
                 log::error!("root watcher stopped with an error: {:?}", error);
@@ -246,35 +237,50 @@ fn spawn_root_watcher<T: SyncFilter + 'static>(
 }
 
 fn finish_pending_read(
-    cancellation: core::Result<()>,
+    requests: &Receiver<()>,
+    mut cancel: impl FnMut() -> core::Result<()>,
     mut complete: impl FnMut() -> core::Result<()>,
     result_tx: &Sender<core::Result<core::Result<()>>>,
 ) -> core::Result<()> {
-    if let Err(error) = cancellation {
-        if error.code() != ERROR_NOT_FOUND.to_hresult() {
-            let error = core::Error::new(
-                error.code(),
-                format!("cancel root watcher: {error}"),
-            );
-            if result_tx.send(Err(error.clone())).is_err() {
-                log::error!("root watcher cancellation failed: {:?}", error);
-            }
-        }
-    }
-    // The worker retains the buffer and OVERLAPPED until the read finishes.
-
+    let mut cancel_requested = true;
+    let mut cancel_failed = false;
+    let mut abandoned = false;
     loop {
+        if cancel_requested {
+            cancel_failed = match cancel() {
+                Ok(()) => false,
+                Err(error) if error.code() == ERROR_NOT_FOUND.to_hresult() => false,
+                Err(error) => {
+                    if !abandoned {
+                        let error =
+                            core::Error::new(error.code(), format!("cancel root watcher: {error}"));
+                        if let Err(undelivered) = result_tx.send(Err(error)) {
+                            log::error!("root watcher cancellation failed: {:?}", undelivered.0);
+                        }
+                    }
+                    true
+                }
+            };
+        }
+
         match complete() {
-            Err(error) if error.code() == ERROR_IO_INCOMPLETE.to_hresult() => {
-                continue
-            }
-            Err(error)
-                if error.code() == ERROR_OPERATION_ABORTED.to_hresult() =>
-            {
-                return Ok(())
+            Err(error) if error.code() == ERROR_IO_INCOMPLETE.to_hresult() => {}
+            Err(error) if error.code() == ERROR_OPERATION_ABORTED.to_hresult() => {
+                return Ok(());
             }
             result => return result,
         }
+
+        // The worker still owns the I/O buffer even after the caller drops.
+        cancel_requested = match requests.recv_timeout(WATCH_INTERVAL) {
+            Ok(()) => true,
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => {
+                abandoned = true;
+                thread::sleep(WATCH_INTERVAL);
+                cancel_failed
+            }
+        };
     }
 }
 
@@ -284,17 +290,33 @@ mod tests {
     use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
 
     #[test]
-    fn cancellation_failure_is_reported_before_pending_io_finishes() {
+    fn cancellation_failure_retries_pending_io_on_the_next_request() {
+        let (request, requests) = mpsc::channel();
         let (result_tx, result_rx) = mpsc::channel();
-        let (finish_tx, finish_rx) = mpsc::channel();
-        let error = core::Error::from(ERROR_ACCESS_DENIED.to_hresult());
-        let expected = error.code();
+        let denied = ERROR_ACCESS_DENIED.to_hresult();
         let worker = thread::spawn(move || {
+            let cancelled = std::cell::Cell::new(false);
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let mut attempts = 0;
             finish_pending_read(
-                Err(error),
+                &requests,
                 || {
-                    finish_rx.recv().unwrap();
-                    Err(core::Error::from(ERROR_OPERATION_ABORTED.to_hresult()))
+                    attempts += 1;
+                    if attempts == 1 {
+                        return Err(core::Error::from(denied));
+                    }
+                    cancelled.set(true);
+                    Ok(())
+                },
+                || {
+                    let code = if cancelled.get() {
+                        ERROR_OPERATION_ABORTED
+                    } else if std::time::Instant::now() >= deadline {
+                        ERROR_ACCESS_DENIED
+                    } else {
+                        ERROR_IO_INCOMPLETE
+                    };
+                    Err(core::Error::from(code.to_hresult()))
                 },
                 &result_tx,
             )
@@ -302,22 +324,60 @@ mod tests {
 
         assert_eq!(
             result_rx
-                .recv_timeout(Duration::from_secs(1))
+                .recv_timeout(Duration::from_secs(2))
                 .unwrap()
                 .unwrap_err()
                 .code(),
-            expected,
+            denied,
         );
         assert!(!worker.is_finished());
-        finish_tx.send(()).unwrap();
+        request.send(()).unwrap();
         worker.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn abandoned_watcher_retries_until_pending_io_finishes() {
+        let (request, requests) = mpsc::channel();
+        drop(request);
+        let (result_tx, result_rx) = mpsc::channel();
+        let attempts = std::cell::Cell::new(0);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        finish_pending_read(
+            &requests,
+            || {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    Err(ERROR_ACCESS_DENIED.to_hresult().into())
+                } else {
+                    Ok(())
+                }
+            },
+            || {
+                let code = if attempts.get() == 2 {
+                    ERROR_OPERATION_ABORTED
+                } else if std::time::Instant::now() >= deadline {
+                    ERROR_ACCESS_DENIED
+                } else {
+                    ERROR_IO_INCOMPLETE
+                };
+                Err(code.to_hresult().into())
+            },
+            &result_tx,
+        )
+        .unwrap();
+        assert_eq!(
+            result_rx.try_recv().unwrap().unwrap_err().code(),
+            ERROR_ACCESS_DENIED.to_hresult()
+        );
     }
 
     #[test]
     fn cancellation_race_and_terminal_errors_are_distinguished() {
         let (result_tx, result_rx) = mpsc::channel();
+        let (_request, requests) = mpsc::channel();
         let result = finish_pending_read(
-            Err(core::Error::from(ERROR_NOT_FOUND.to_hresult())),
+            &requests,
+            || Err(core::Error::from(ERROR_NOT_FOUND.to_hresult())),
             || Ok(()),
             &result_tx,
         );
@@ -326,7 +386,8 @@ mod tests {
 
         let mut calls = 0;
         let result = finish_pending_read(
-            Ok(()),
+            &requests,
+            || Ok(()),
             || {
                 calls += 1;
                 if calls == 1 {
@@ -341,13 +402,11 @@ mod tests {
         assert_eq!(calls, 2);
 
         let result = finish_pending_read(
-            Ok(()),
+            &requests,
+            || Ok(()),
             || Err(core::Error::from(ERROR_ACCESS_DENIED.to_hresult())),
             &result_tx,
         );
-        assert_eq!(
-            result.unwrap_err().code(),
-            ERROR_ACCESS_DENIED.to_hresult()
-        );
+        assert_eq!(result.unwrap_err().code(), ERROR_ACCESS_DENIED.to_hresult());
     }
 }

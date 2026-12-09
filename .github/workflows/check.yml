@@ -25,6 +25,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Windows unit tests
+        run: cargo test --lib --all-features
+
       - name: clippy
         run: cargo clippy --all-features --workspace
         env:
